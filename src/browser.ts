@@ -104,6 +104,7 @@ export interface BookingFlight {
 
 export interface CheckInResult {
   success: boolean;
+  isError?: boolean;
   boardingPasses: BoardingPass[];
   message: string;
 }
@@ -497,7 +498,7 @@ export async function getSeatMap(flightId: string): Promise<SeatMap> {
 export async function selectSeat(
   flightId: string,
   seat: string
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; isError?: boolean; message: string }> {
   const session = await getOrCreateSession();
   const { page } = session;
 
@@ -505,25 +506,55 @@ export async function selectSeat(
     const seatSelector = `[data-seat="${seat}"], [data-qa="seat-${seat}"], .seat-${seat}`;
     const seatElement = await page.$(seatSelector);
 
-    if (seatElement) {
-      await seatElement.click();
-      await page.waitForTimeout(1000);
+    if (!seatElement) {
+      return {
+        success: false,
+        isError: true,
+        message: `Could not find seat ${seat} on the page for flight ${flightId}. The seat was NOT selected. Verify availability on the official Alaska Airlines site.`,
+      };
+    }
 
-      const confirmButton = await page.$('[data-qa="confirm-seat"], .confirm-seat, button[class*="confirm"]');
-      if (confirmButton) {
-        await confirmButton.click();
-        await page.waitForTimeout(1000);
-      }
+    await seatElement.click();
+    await page.waitForTimeout(1000);
+
+    const confirmButton = await page.$('[data-qa="confirm-seat"], .confirm-seat, button[class*="confirm"]');
+    if (confirmButton) {
+      await confirmButton.click();
+      await page.waitForTimeout(1000);
+    }
+
+    // VERIFY: confirm the seat is now marked selected on the page.
+    const selected = await page.evaluate((s) => {
+      const el = document.querySelector(
+        `[data-seat="${s}"], [data-qa="seat-${s}"], .seat-${s}`
+      );
+      if (!el) return false;
+      const cls = el.getAttribute("class") || "";
+      const status = el.getAttribute("data-status") || el.getAttribute("aria-pressed") || "";
+      return (
+        cls.includes("selected") ||
+        status === "selected" ||
+        status === "true"
+      );
+    }, seat).catch(() => false);
+
+    if (!selected) {
+      return {
+        success: false,
+        isError: true,
+        message: `Seat ${seat} selection could not be verified for flight ${flightId}. The seat may NOT have been selected. Verify on the official Alaska Airlines site.`,
+      };
     }
 
     return {
       success: true,
-      message: `Seat ${seat} selected for flight ${flightId}`,
+      message: `Seat ${seat} selected and verified for flight ${flightId}`,
     };
   } catch (error) {
     return {
       success: false,
-      message: `Failed to select seat: ${error instanceof Error ? error.message : String(error)}`,
+      isError: true,
+      message: `Failed to select seat: ${error instanceof Error ? error.message : String(error)}. Verify on the official Alaska Airlines site.`,
     };
   }
 }
@@ -649,12 +680,20 @@ export async function checkIn(
 
     const success = boardingPassData.length > 0;
 
+    if (!success) {
+      return {
+        success: false,
+        isError: true,
+        boardingPasses: [],
+        message:
+          "Check-in could not be verified \u2014 no boarding pass was found on the page. Check-in may NOT have completed. Verify on the official Alaska Airlines website/app.",
+      };
+    }
+
     return {
-      success,
+      success: true,
       boardingPasses: boardingPassData,
-      message: success
-        ? `Successfully checked in. ${boardingPassData.length} boarding pass(es) available.`
-        : "Check-in processed. Please check the Alaska Airlines website for your boarding pass.",
+      message: `Successfully checked in. ${boardingPassData.length} boarding pass(es) available.`,
     };
   } catch (error) {
     throw new Error(
@@ -791,7 +830,7 @@ export async function getUpcomingTrips(): Promise<Trip[]> {
 
 export async function cancelBooking(
   confirmationCode: string
-): Promise<{ success: boolean; message: string; refundAmount?: number }> {
+): Promise<{ success: boolean; isError?: boolean; message: string; refundAmount?: number }> {
   const session = await getOrCreateSession();
   const { page } = session;
 
@@ -829,6 +868,20 @@ export async function cancelBooking(
       await page.waitForNavigation({ waitUntil: "networkidle", timeout: 30000 }).catch(() => null);
     }
 
+    // VERIFY: read a real cancellation confirmation / status from the page.
+    const cancelStatus = await page.evaluate(() => {
+      const getText = (selector: string) =>
+        document.querySelector(selector)?.textContent?.trim() || "";
+      return {
+        statusText: getText(
+          '[data-qa="cancellation-status"], .cancellation-status, [data-qa="booking-status"], .booking-status, [class*="cancelled"]'
+        ),
+        confirmationText: getText(
+          '[data-qa="cancellation-confirmation"], .cancellation-confirmation, [data-qa="cancellation-id"], .cancellation-id'
+        ),
+      };
+    });
+
     const refundText = await page.$eval(
       '[data-qa="refund-amount"], .refund-amount, [class*="refund"]',
       (el) => el.textContent?.trim() || ""
@@ -836,9 +889,23 @@ export async function cancelBooking(
 
     const refundAmount = parseFloat(refundText.replace(/[^0-9.]/g, "") || "0") || undefined;
 
+    const cancelled =
+      /cancel/i.test(cancelStatus.statusText) ||
+      cancelStatus.confirmationText.length > 0;
+
+    if (!cancelled) {
+      return {
+        success: false,
+        isError: true,
+        message: `Cancellation of booking ${confirmationCode} could not be verified. The booking may NOT have been cancelled. Verify on the official Alaska Airlines website.`,
+      };
+    }
+
     return {
       success: true,
-      message: `Booking ${confirmationCode} has been cancelled successfully.${refundAmount ? ` Refund of $${refundAmount} will be processed.` : ""}`,
+      message: `Booking ${confirmationCode} cancellation confirmed${
+        cancelStatus.confirmationText ? ` (${cancelStatus.confirmationText})` : ""
+      }.${refundAmount ? ` Refund of $${refundAmount} will be processed.` : ""}`,
       refundAmount,
     };
   } catch (error) {

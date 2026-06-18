@@ -143,7 +143,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       {
         name: "alaska_select_seat",
         description:
-          "Select a specific seat on a flight. Use alaska_get_seat_map first to see available seats.",
+          "Select a specific seat on a flight (may incur seat-selection fees). Use alaska_get_seat_map first to see available seats. Requires confirm:true to actually select the seat.",
         inputSchema: {
           type: "object",
           properties: {
@@ -155,6 +155,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               description:
                 'Seat identifier (e.g., "12A", "23F", "4C")',
+            },
+            confirm: {
+              type: "boolean",
+              description:
+                "Must be true to actually select the seat. If false or omitted, returns a preview only and does NOT select.",
+              default: false,
             },
           },
           required: ["flight_id", "seat"],
@@ -178,13 +184,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       {
         name: "alaska_check_in",
         description:
-          "Check in for an Alaska Airlines flight using the confirmation code. Opens within 24 hours of departure.",
+          "Check in for an Alaska Airlines flight using the confirmation code. Opens within 24 hours of departure. Requires confirm:true to actually check in.",
         inputSchema: {
           type: "object",
           properties: {
             confirmation_code: {
               type: "string",
               description: "6-character Alaska Airlines confirmation code",
+            },
+            confirm: {
+              type: "boolean",
+              description:
+                "Must be true to actually check in. If false or omitted, returns a preview only and does NOT check in.",
+              default: false,
             },
           },
           required: ["confirmation_code"],
@@ -213,13 +225,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       {
         name: "alaska_cancel_booking",
         description:
-          "Cancel an Alaska Airlines booking. Check cancellation policy before cancelling as fees may apply.",
+          "Cancel an Alaska Airlines booking. Check cancellation policy before cancelling as fees may apply. Requires confirm:true to actually cancel.",
         inputSchema: {
           type: "object",
           properties: {
             confirmation_code: {
               type: "string",
               description: "6-character Alaska Airlines confirmation code",
+            },
+            confirm: {
+              type: "boolean",
+              description:
+                "Must be true to actually cancel the booking. If false or omitted, returns a preview only and does NOT cancel.",
+              default: false,
             },
           },
           required: ["confirmation_code"],
@@ -351,9 +369,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "alaska_select_seat": {
-        const { flight_id, seat } = args as { flight_id: string; seat: string };
+        const { flight_id, seat, confirm } = args as { flight_id: string; seat: string; confirm?: boolean };
         if (!flight_id || !seat) {
           throw new McpError(ErrorCode.InvalidParams, "flight_id and seat are required");
+        }
+        if (confirm !== true) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    action: "select_seat",
+                    flight_id,
+                    seat,
+                    message: `PREVIEW ONLY. This WOULD select seat ${seat} on flight ${flight_id}, which may incur a seat-selection fee. No seat has been selected. Re-run with confirm:true to actually select the seat.`,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          };
         }
         const result = await selectSeat(flight_id, seat);
         return {
@@ -383,9 +421,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "alaska_check_in": {
-        const { confirmation_code } = args as { confirmation_code: string };
+        const { confirmation_code, confirm } = args as { confirmation_code: string; confirm?: boolean };
         if (!confirmation_code) {
           throw new McpError(ErrorCode.InvalidParams, "confirmation_code is required");
+        }
+        if (confirm !== true) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    action: "check_in",
+                    confirmation_code,
+                    message: `PREVIEW ONLY. This WOULD check in the booking ${confirmation_code} for its flight(s). No check-in has been performed. Re-run with confirm:true to actually check in.`,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          };
         }
         const result = await checkIn(confirmation_code);
         return {
@@ -423,9 +480,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "alaska_cancel_booking": {
-        const { confirmation_code } = args as { confirmation_code: string };
+        const { confirmation_code, confirm } = args as { confirmation_code: string; confirm?: boolean };
         if (!confirmation_code) {
           throw new McpError(ErrorCode.InvalidParams, "confirmation_code is required");
+        }
+        if (confirm !== true) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    action: "cancel_booking",
+                    confirmation_code,
+                    message: `PREVIEW ONLY. This WOULD cancel booking ${confirmation_code}. Cancellation may be irreversible and fees may apply. No cancellation has been performed. Re-run with confirm:true to actually cancel.`,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          };
         }
         const result = await cancelBooking(confirmation_code);
         return {

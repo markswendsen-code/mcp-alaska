@@ -1,6 +1,6 @@
 {
   "name": "@striderlabs/mcp-alaska",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server connector for Alaska Airlines using Playwright browser automation",
   "main": "dist/index.js",
   "bin": {
@@ -11,7 +11,12 @@
     "dev": "ts-node src/index.ts",
     "prepublishOnly": "npm run build"
   },
-  "keywords": ["mcp", "alaska-airlines", "playwright", "automation"],
+  "keywords": [
+    "mcp",
+    "alaska-airlines",
+    "playwright",
+    "automation"
+  ],
   "author": "Strider Labs",
   "license": "MIT",
   "dependencies": {
